@@ -13,6 +13,13 @@ function loadAMap() {
   if (loadPromise) return loadPromise;
 
   loadPromise = new Promise((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error('高德 JS API 加载超时'));
+    }, 9000);
+
     try {
       window._AMapSecurityConfig = { securityJsCode: AMAP_SECURITY_CODE };
     } catch (err) {
@@ -22,20 +29,34 @@ function loadAMap() {
     script.src = `https://webapi.amap.com/maps?v=2.0&key=${encodeURIComponent(AMAP_JS_KEY)}`;
     script.async = true;
     script.onload = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
       if (window.AMap) resolve(window.AMap);
       else reject(new Error('高德 JS API 没有加载成功'));
     };
-    script.onerror = () => reject(new Error('高德 JS API 请求失败'));
+    script.onerror = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(new Error('高德 JS API 请求失败'));
+    };
     document.head.appendChild(script);
   });
+  loadPromise.catch(() => { loadPromise = null; });
   return loadPromise;
 }
 
 function loadPlaceSearch() {
   if (pluginPromise) return pluginPromise;
-  pluginPromise = loadAMap().then((AMap) => new Promise((resolve) => {
-    AMap.plugin(['AMap.PlaceSearch'], () => resolve(AMap));
+  pluginPromise = loadAMap().then((AMap) => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('高德 POI 插件加载超时')), 9000);
+    AMap.plugin(['AMap.PlaceSearch'], () => {
+      clearTimeout(timer);
+      resolve(AMap);
+    });
   }));
+  pluginPromise.catch(() => { pluginPromise = null; });
   return pluginPromise;
 }
 
@@ -52,7 +73,16 @@ export async function searchAMap(keyword, { city = '武汉' } = {}) {
   });
 
   const data = await new Promise((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error('高德 POI 搜索超时'));
+    }, 9000);
     placeSearch.search(keyword, (status, result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
       if (status === 'complete') {
         resolve(result);
       } else if (status === 'no_data') {
