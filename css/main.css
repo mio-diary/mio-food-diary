@@ -2226,7 +2226,6 @@ img {
 }
 
 @media (orientation: portrait) and (max-width: 820px) {
-  body[data-screen="opening"] .rotate-tip,
   body[data-screen="order"] .rotate-tip,
   body[data-screen="book"] .rotate-tip {
     display: block;
