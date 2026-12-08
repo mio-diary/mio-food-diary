@@ -539,11 +539,29 @@ export async function syncAll() {
   return syncPromise;
 }
 
+export async function deleteEntryCloud(entry) {
+  if (!sb || !session || !entry) return;
+  const { error } = await sb.from('entries').delete().eq('id', entry.id);
+  if (error) throw error;
+
+  const paths = [
+    entry.foodPath,
+    entry.watchingPath,
+    ...(Array.isArray(entry.memoryPaths) ? entry.memoryPaths : []),
+  ].filter(Boolean);
+  if (paths.length) await removePhotos(paths);
+}
+
 export function queueSyncEntry(entry) {
   if (!sb || !session || !entry) return;
   pending.set(entry.id, entry);
   clearTimeout(queueTimer);
   queueTimer = setTimeout(flushQueue, 900);
+}
+
+export function cancelSyncEntry(id) {
+  pending.delete(id);
+  if (!pending.size) clearTimeout(queueTimer);
 }
 
 async function flushQueue() {

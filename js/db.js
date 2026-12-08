@@ -207,6 +207,15 @@ export async function getEntry(id) {
   return unpackEntry(raw);
 }
 
+export async function deleteEntry(id) {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const req = db.transaction(STORE, 'readwrite').objectStore(STORE).delete(id);
+    req.onsuccess = () => resolve();
+    req.onerror = () => reject(req.error);
+  });
+}
+
 export async function getEntriesByDate(date) {
   const db = await openDB();
   const raws = await new Promise((resolve, reject) => {

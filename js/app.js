@@ -1,6 +1,6 @@
 import {
   openDB, putEntry, getEntriesByDate, processImageFile,
-  exportBackup, importBackup, uid,
+  exportBackup, importBackup, uid, deleteEntry,
 } from './db.js';
 import {
   $, $$, registerScreen, showScreen, fitStages, toast, pickImage,
@@ -9,7 +9,7 @@ import {
 import { initMapScreen } from './map.js';
 import { initCalendar } from './calendar.js';
 import { SWAY_META } from './sway-assets.js';
-import { initAuth, isLoggedIn, logVisit, syncAll, queueSyncEntry, getSyncState } from './cloud.js';
+import { initAuth, isLoggedIn, logVisit, syncAll, queueSyncEntry, getSyncState, deleteEntryCloud, cancelSyncEntry } from './cloud.js';
 import { initAccount, maybeMigrateGuestData } from './account.js';
 import { initAudio } from './audio.js';
 import { applyCrop, applyCropPosition, applyZoom } from './crop.js';
@@ -18,6 +18,7 @@ let viewDate = new Date();
 let bookEntries = new Map();
 let bookUrls = [];
 let bookBusy = false;
+let deletingPhoto = false;
 let brokenPhotoNoticeShown = false;
 
 let currentEntry = null;
@@ -300,7 +301,20 @@ function buildBookSway() {
       else addPhotoToBook({ preferredSlot: f.slot });
     });
 
-    inner.append(photo, art, hit);
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'photo-del';
+    del.dataset.slot = String(f.slot);
+    del.setAttribute('aria-label', `删除第 ${f.slot + 1} 个相框里的照片`);
+    del.innerHTML = '<img src="assets/icons/close.png" alt="">';
+    del.style.left = `${f.innerX + f.innerW}px`;
+    del.style.top = `${f.innerY}px`;
+    del.addEventListener('click', (e) => {
+      e.stopPropagation();
+      removeBookPhoto(f.slot);
+    });
+
+    inner.append(photo, art, del, hit);
     hang.append(inner);
     layer.append(hang);
   }
@@ -373,6 +387,8 @@ function renderBook() {
     const wrap = $(`.hang-photo[data-slot="${slot}"]`);
     if (!wrap) continue;
     const entry = bookEntries.get(slot);
+    const del = $(`.photo-del[data-slot="${slot}"]`);
+    if (del) del.classList.toggle('show', !!(entry && entry.food));
     let zoom = wrap.querySelector('.photo-zoom');
     let img = zoom ? zoom.querySelector('img') : null;
 
@@ -486,6 +502,43 @@ async function addPhotoToBook({ capture = false, preferredSlot = null } = {}) {
     toast($('#book-toast'), err.message || '照片保存失败，换一张试试');
   } finally {
     bookBusy = false;
+  }
+}
+
+async function removeBookPhoto(slot) {
+  if (bookBusy || deletingPhoto) return;
+  const entry = bookEntries.get(slot);
+  if (!entry) return;
+
+  const ok = await confirmModal(
+    '删除这张照片和它的评分吗？删掉后可以重新选一张。',
+    { okLabel: '删除', cancelLabel: '取消' }
+  );
+  if (!ok) return;
+
+  deletingPhoto = true;
+  try {
+    cancelSyncEntry(entry.id);
+    if (isLoggedIn()) {
+      try {
+        await deleteEntryCloud(entry);
+      } catch (err) {
+        console.error(err);
+        toast($('#book-toast'), '网络不好，暂时删不掉云端照片，等会儿再试', 3600);
+        return;
+      }
+    }
+
+    await deleteEntry(entry.id);
+    bookEntries.delete(slot);
+    renderBook();
+    toast($('#book-toast'), '删掉啦，重新选一张吧', 2200);
+    await addPhotoToBook({ preferredSlot: slot, capture: false });
+  } catch (err) {
+    console.error(err);
+    toast($('#book-toast'), '删除失败，稍后再试', 3000);
+  } finally {
+    deletingPhoto = false;
   }
 }
 
@@ -624,7 +677,7 @@ function openCropModal(blob) {
 
     const hint = document.createElement('p');
     hint.className = 'crop-hint';
-    hint.textContent = '拖动照片调整位置；双指捏合（电脑用滚轮）缩放';
+    hint.textContent = '拖动照片调整位置；双指捏合缩放，双指一起拖动可以平移（电脑用滚轮缩放）';
 
     const row = document.createElement('div');
     row.className = 'btn-row';
@@ -704,7 +757,8 @@ function openCropModal(blob) {
         const midX = (pts[0].x + pts[1].x) / 2;
         const midY = (pts[0].y + pts[1].y) / 2;
         const scale = Math.max(1, Math.min(3.5, pinch.scale * (dist / pinch.dist)));
-        const k = 0.32;
+        // 双指一起横向/纵向移动时也能平移照片，不只是缩放。
+        const k = 0.5;
         crop = {
           x: clampPct(pinch.x - (midX - pinch.midX) * k),
           y: clampPct(pinch.y - (midY - pinch.midY) * k),
@@ -712,7 +766,7 @@ function openCropModal(blob) {
         };
         update();
       } else if (gesture) {
-        const k = 0.32 / Math.max(1, crop.scale * 0.75);
+        const k = 0.34;
         crop = {
           x: clampPct(gesture.cx - (e.clientX - gesture.x) * k),
           y: clampPct(gesture.cy - (e.clientY - gesture.y) * k),
@@ -729,6 +783,11 @@ function openCropModal(blob) {
     };
     frame.addEventListener('pointerup', endPointer);
     frame.addEventListener('pointercancel', endPointer);
+
+    // Safari 的两指手势事件会触发页面缩放，拦掉之后交给上面的 pointer 逻辑。
+    const stopGesture = (e) => e.preventDefault();
+    frame.addEventListener('gesturestart', stopGesture, { passive: false });
+    frame.addEventListener('gesturechange', stopGesture, { passive: false });
 
     frame.addEventListener('wheel', (e) => {
       e.preventDefault();
