@@ -2353,13 +2353,13 @@ img {
   .account-btn img { width: 20px; height: 20px; }
 
   .photo-del {
-    width: 72px;
-    height: 72px;
-    margin-left: -36px;
-    margin-top: -36px;
+    width: 40px;
+    height: 40px;
+    margin-left: -20px;
+    margin-top: -20px;
   }
 
-  .photo-del img { width: 26px; height: 26px; }
+  .photo-del img { width: 14px; height: 14px; }
 
   .sound-control {
     top: max(12px, env(safe-area-inset-top));
