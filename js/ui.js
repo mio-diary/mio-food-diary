@@ -37,7 +37,13 @@ export function fitStages() {
       if (!w || !h) return;
 
       const narrowPortrait = vw <= 820 && vh > vw;
-      if (stage.classList.contains('rating-stage') && narrowPortrait) {
+      if (stage.classList.contains('opening-stage') && narrowPortrait) {
+        // 竖屏手机上让 Mio 铺满高度，左右裁掉棋盘格背景（背景是连续的，看不出来）。
+        const scale = Math.min(vh / h, 1.6);
+        stage.style.left = '50%';
+        stage.style.top = '50%';
+        stage.style.transform = `translate(-50%, -50%) scale(${scale})`;
+      } else if (stage.classList.contains('rating-stage') && narrowPortrait) {
         // On phones, crop the rating page's decorative side margins and scale
         // the actual UI content (roughly x 320..1300) to fill the screen width.
         const CONTENT_W = 980;

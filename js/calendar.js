@@ -1,5 +1,6 @@
 import { $, registerScreen, showScreen, dateKey } from './ui.js';
 import { getAllEntries } from './db.js';
+import { applyCropPosition, applyZoom } from './crop.js';
 
 const MONTHS = ['一月', '二月', '三月', '四月', '五月', '六月', '七月', '八月', '九月', '十月', '十一月', '十二月'];
 
@@ -124,20 +125,25 @@ async function renderCalendar() {
       const url = URL.createObjectURL(latest.food);
       urls.push(url);
 
+      const frame = document.createElement('div');
+      frame.className = 'cal-photo-frame';
+      const zoom = document.createElement('div');
+      zoom.className = 'cal-photo-zoom';
       const img = document.createElement('img');
       img.className = 'cal-photo';
       img.src = url;
       img.alt = '';
-      if (latest.foodCrop && Number.isFinite(latest.foodCrop.x) && Number.isFinite(latest.foodCrop.y)) {
-        img.style.objectPosition = `${latest.foodCrop.x}% ${latest.foodCrop.y}%`;
-      }
-      img.addEventListener('error', () => { img.style.display = 'none'; });
+      applyCropPosition(img, latest.foodCrop);
+      applyZoom(zoom, latest.foodCrop);
+      img.addEventListener('error', () => { frame.style.display = 'none'; });
+      zoom.appendChild(img);
+      frame.appendChild(zoom);
 
       const dayBadge = document.createElement('span');
       dayBadge.className = 'cal-day-badge';
       dayBadge.textContent = String(day);
 
-      cell.append(img, dayBadge);
+      cell.append(frame, dayBadge);
 
       if (list.length > 1) {
         const count = document.createElement('span');
@@ -146,7 +152,7 @@ async function renderCalendar() {
         cell.appendChild(count);
       }
 
-      if (summaryPhotos.length < 8) summaryPhotos.push(url);
+      if (summaryPhotos.length < 8) summaryPhotos.push({ url, crop: latest.foodCrop });
       cell.setAttribute('aria-label', `${month + 1}月${day}日，${list.length} 顿`);
     } else {
       const num = document.createElement('span');
@@ -182,12 +188,20 @@ async function renderCalendar() {
   const collage = $('#cal-collage');
   collage.innerHTML = '';
   if (summaryPhotos.length) {
-    for (const url of summaryPhotos) {
+    for (const item of summaryPhotos) {
+      const frame = document.createElement('div');
+      frame.className = 'cal-collage-item';
+      const zoom = document.createElement('div');
+      zoom.className = 'cal-collage-zoom';
       const img = document.createElement('img');
-      img.src = url;
+      img.src = item.url;
       img.alt = '';
-      img.addEventListener('error', () => { img.style.display = 'none'; });
-      collage.appendChild(img);
+      applyCropPosition(img, item.crop);
+      applyZoom(zoom, item.crop);
+      img.addEventListener('error', () => { frame.style.display = 'none'; });
+      zoom.appendChild(img);
+      frame.appendChild(zoom);
+      collage.appendChild(frame);
     }
   } else {
     const empty = document.createElement('span');

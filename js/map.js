@@ -1,5 +1,6 @@
 import { $, registerScreen, showScreen, shortDate } from './ui.js';
 import { getAllEntries } from './db.js';
+import { applyCropPosition, applyZoom } from './crop.js';
 
 let map = null;
 let tileLayer = null;
@@ -209,15 +210,21 @@ async function refreshMap() {
     const tape = document.createElement('div');
     tape.className = 'tape';
 
+    const crop = stop.latest.foodCrop;
+    const photoFrame = document.createElement('div');
+    photoFrame.className = 'food-photo-frame';
+    const photoZoom = document.createElement('div');
+    photoZoom.className = 'food-photo-zoom';
+
     const img = document.createElement('img');
     img.className = 'photo';
     img.alt = '';
     img.src = url;
-    img.addEventListener('error', () => { img.style.display = 'none'; });
-    const crop = stop.latest.foodCrop;
-    if (crop && Number.isFinite(crop.x) && Number.isFinite(crop.y)) {
-      img.style.objectPosition = `${crop.x}% ${crop.y}%`;
-    }
+    applyCropPosition(img, crop);
+    applyZoom(photoZoom, crop);
+    img.addEventListener('error', () => { photoFrame.style.display = 'none'; });
+    photoZoom.appendChild(img);
+    photoFrame.appendChild(photoZoom);
 
     const name = document.createElement('div');
     name.className = 'name';
@@ -234,7 +241,7 @@ async function refreshMap() {
     stamp.className = 'visited';
     stamp.textContent = 'VISITED';
 
-    el.append(tape, img, name, date, stamp);
+    el.append(tape, photoFrame, name, date, stamp);
 
     const marker = L.marker(stop.ll, {
       icon: L.divIcon({
@@ -450,14 +457,20 @@ function showMobileSheet(card, index) {
   const stop = card.stop;
   sheet.innerHTML = '';
 
+  const crop = stop.latest.foodCrop;
+  const photoFrame = document.createElement('div');
+  photoFrame.className = 'sheet-photo-frame';
+  const photoZoom = document.createElement('div');
+  photoZoom.className = 'sheet-photo-zoom';
+
   const img = document.createElement('img');
   img.src = card.url;
   img.alt = '';
-  img.addEventListener('error', () => { img.style.display = 'none'; });
-  const crop = stop.latest.foodCrop;
-  if (crop && Number.isFinite(crop.x) && Number.isFinite(crop.y)) {
-    img.style.objectPosition = `${crop.x}% ${crop.y}%`;
-  }
+  applyCropPosition(img, crop);
+  applyZoom(photoZoom, crop);
+  img.addEventListener('error', () => { photoFrame.style.display = 'none'; });
+  photoZoom.appendChild(img);
+  photoFrame.appendChild(photoZoom);
 
   const body = document.createElement('div');
   body.className = 'sheet-body';
@@ -476,7 +489,7 @@ function showMobileSheet(card, index) {
   stamp.textContent = 'VISITED';
 
   body.append(name, date, stamp);
-  sheet.append(img, body);
+  sheet.append(photoFrame, body);
   sheet.hidden = false;
 }
 

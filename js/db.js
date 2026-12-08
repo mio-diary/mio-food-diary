@@ -362,6 +362,7 @@ export async function importBackup(data) {
   for (const raw of data.entries) {
     if (!raw || !raw.food || !raw.food.data) continue;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(String(raw.date))) continue;
+    const cropScale = raw.foodCrop ? Number(raw.foodCrop.scale) : NaN;
     const entry = {
       id: raw.id || uid(),
       date: raw.date,
@@ -372,6 +373,7 @@ export async function importBackup(data) {
         ? {
             x: Math.max(0, Math.min(100, Number(raw.foodCrop.x))),
             y: Math.max(0, Math.min(100, Number(raw.foodCrop.y))),
+            scale: Number.isFinite(cropScale) ? Math.max(1, Math.min(3.5, cropScale)) : 1,
           }
         : null,
       rating: Math.max(0, Math.min(5, Number(raw.rating) || 0)),

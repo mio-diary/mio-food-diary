@@ -11,6 +11,8 @@ import { initCalendar } from './calendar.js';
 import { SWAY_META } from './sway-assets.js';
 import { initAuth, isLoggedIn, logVisit, syncAll, queueSyncEntry, getSyncState } from './cloud.js';
 import { initAccount, maybeMigrateGuestData } from './account.js';
+import { initAudio } from './audio.js';
+import { applyCrop, applyCropPosition, applyZoom } from './crop.js';
 
 let viewDate = new Date();
 let bookEntries = new Map();
@@ -32,6 +34,8 @@ let openingCanSkip = false;
 
 async function boot() {
   window.__appBooted = true;
+
+  initAudio();
 
   // 先确定登录状态和对应账号的本地数据库，再挂界面、读数据。
   await initAuth();
@@ -369,9 +373,15 @@ function renderBook() {
     const wrap = $(`.hang-photo[data-slot="${slot}"]`);
     if (!wrap) continue;
     const entry = bookEntries.get(slot);
-    let img = wrap.querySelector('img');
+    let zoom = wrap.querySelector('.photo-zoom');
+    let img = zoom ? zoom.querySelector('img') : null;
 
     if (entry && entry.food) {
+      if (!zoom) {
+        zoom = document.createElement('div');
+        zoom.className = 'photo-zoom';
+        wrap.appendChild(zoom);
+      }
       if (!img) {
         img = document.createElement('img');
         img.alt = '';
@@ -384,15 +394,16 @@ function renderBook() {
             toast($('#book-toast'), '有一张照片读不出来了，可以重新添加', 4000);
           }
         });
-        wrap.appendChild(img);
+        zoom.appendChild(img);
       }
       wrap.classList.remove('filled');
-      img.style.objectPosition = cropStyle(entry.foodCrop);
+      applyCropPosition(img, entry.foodCrop);
+      applyZoom(zoom, entry.foodCrop);
       const url = URL.createObjectURL(entry.food);
       bookUrls.push(url);
       img.src = url;
     } else {
-      if (img) img.remove();
+      if (zoom) zoom.remove();
       wrap.classList.remove('filled');
     }
   }
@@ -409,18 +420,33 @@ async function addPhotoToBook({ capture = false, preferredSlot = null } = {}) {
     return;
   }
 
-  const file = await pickImage({ capture });
+  let file = await pickImage({ capture });
   if (!file) return;
 
   bookBusy = true;
   toast($('#book-toast'), '正在准备照片…', 4000);
 
   try {
-    const blob = await processImageFile(file);
-    const crop = await openCropModal(blob);
-    if (!crop) {
-      toast($('#book-toast'), '这次先不放了', 1600);
-      return;
+    let blob = null;
+    let crop = null;
+    while (true) {
+      blob = await processImageFile(file);
+      crop = await openCropModal(blob);
+      if (crop === 'replace') {
+        const nextFile = await pickImage({ capture });
+        if (!nextFile) {
+          toast($('#book-toast'), '这次先不放了', 1600);
+          return;
+        }
+        file = nextFile;
+        toast($('#book-toast'), '正在准备照片…', 4000);
+        continue;
+      }
+      if (!crop) {
+        toast($('#book-toast'), '这次先不放了', 1600);
+        return;
+      }
+      break;
     }
     let slot = preferredSlot;
     if (slot == null || bookEntries.has(slot)) {
@@ -546,7 +572,7 @@ function renderRatingMedia() {
 
     if (currentEntry.food) {
       photo.style.display = '';
-      photo.style.objectPosition = cropStyle(currentEntry.foodCrop);
+      applyCrop(photo, currentEntry.foodCrop);
       const url = URL.createObjectURL(currentEntry.food);
       ratingUrls.push(url);
       photo.src = url;
@@ -562,11 +588,6 @@ function renderRatingMedia() {
   void oldUrls;
 }
 
-function cropStyle(crop) {
-  if (!crop || !Number.isFinite(crop.x) || !Number.isFinite(crop.y)) return '50% 50%';
-  return `${crop.x}% ${crop.y}%`;
-}
-
 function clampPct(value) {
   return Math.max(0, Math.min(100, value));
 }
@@ -579,16 +600,26 @@ function openCropModal(blob) {
     const body = document.createElement('div');
     const frame = document.createElement('div');
     frame.className = 'crop-frame';
+
     const img = document.createElement('img');
     img.src = url;
     img.alt = '';
     img.draggable = false;
-    img.style.objectPosition = '50% 50%';
+
+    let crop = { x: 50, y: 50, scale: 1 };
+    applyCrop(img, crop);
     frame.appendChild(img);
+
+    const removeBtn = document.createElement('button');
+    removeBtn.type = 'button';
+    removeBtn.className = 'crop-remove';
+    removeBtn.setAttribute('aria-label', '删除这张照片，重新选');
+    removeBtn.innerHTML = '<img src="assets/icons/close.png" alt="">';
+    frame.appendChild(removeBtn);
 
     const hint = document.createElement('p');
     hint.className = 'crop-hint';
-    hint.textContent = '拖动照片，让食物落在画框中间（上下、左右都可以）';
+    hint.textContent = '拖动照片调整位置；双指捏合（电脑用滚轮）缩放';
 
     const row = document.createElement('div');
     row.className = 'btn-row';
@@ -596,15 +627,16 @@ function openCropModal(blob) {
     reset.className = 'btn';
     reset.type = 'button';
     reset.textContent = '重置';
+    const replace = document.createElement('button');
+    replace.className = 'btn';
+    replace.type = 'button';
+    replace.textContent = '删除重选';
     const ok = document.createElement('button');
     ok.className = 'btn pink';
     ok.type = 'button';
     ok.textContent = '完成';
-    row.append(reset, ok);
+    row.append(reset, replace, ok);
     body.append(frame, hint, row);
-
-    let crop = { x: 50, y: 50 };
-    let drag = null;
 
     const modal = openModal({
       title: '调整照片位置',
@@ -618,31 +650,107 @@ function openCropModal(blob) {
       },
     });
 
+    const pointers = new Map();
+    let gesture = null;
+    let pinch = null;
+
+    const update = () => applyCrop(img, crop);
+
+    const startGesture = () => {
+      if (pointers.size >= 2) {
+        const pts = Array.from(pointers.values()).slice(0, 2);
+        const dx = pts[0].x - pts[1].x;
+        const dy = pts[0].y - pts[1].y;
+        pinch = {
+          dist: Math.max(1, Math.hypot(dx, dy)),
+          midX: (pts[0].x + pts[1].x) / 2,
+          midY: (pts[0].y + pts[1].y) / 2,
+          scale: crop.scale,
+          x: crop.x,
+          y: crop.y,
+        };
+        gesture = null;
+      } else {
+        const p = Array.from(pointers.values())[0];
+        gesture = p ? { x: p.x, y: p.y, cx: crop.x, cy: crop.y } : null;
+        pinch = null;
+      }
+    };
+
     frame.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('.crop-remove')) return;
       if (e.button != null && e.button !== 0) return;
+      e.preventDefault();
       frame.setPointerCapture?.(e.pointerId);
-      drag = { x: e.clientX, y: e.clientY, cx: crop.x, cy: crop.y };
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      startGesture();
     });
+
     frame.addEventListener('pointermove', (e) => {
-      if (!drag) return;
-      const k = 0.32;
-      crop = {
-        x: clampPct(drag.cx - (e.clientX - drag.x) * k),
-        y: clampPct(drag.cy - (e.clientY - drag.y) * k),
-      };
-      img.style.objectPosition = `${crop.x}% ${crop.y}%`;
+      if (!pointers.has(e.pointerId)) return;
+      e.preventDefault();
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      if (pointers.size >= 2 && pinch) {
+        const pts = Array.from(pointers.values()).slice(0, 2);
+        const dx = pts[0].x - pts[1].x;
+        const dy = pts[0].y - pts[1].y;
+        const dist = Math.max(1, Math.hypot(dx, dy));
+        const midX = (pts[0].x + pts[1].x) / 2;
+        const midY = (pts[0].y + pts[1].y) / 2;
+        const scale = Math.max(1, Math.min(3.5, pinch.scale * (dist / pinch.dist)));
+        const k = 0.32;
+        crop = {
+          x: clampPct(pinch.x - (midX - pinch.midX) * k),
+          y: clampPct(pinch.y - (midY - pinch.midY) * k),
+          scale,
+        };
+        update();
+      } else if (gesture) {
+        const k = 0.32 / Math.max(1, crop.scale * 0.75);
+        crop = {
+          x: clampPct(gesture.cx - (e.clientX - gesture.x) * k),
+          y: clampPct(gesture.cy - (e.clientY - gesture.y) * k),
+          scale: crop.scale,
+        };
+        update();
+      }
     });
-    const endDrag = () => { drag = null; };
-    frame.addEventListener('pointerup', endDrag);
-    frame.addEventListener('pointercancel', endDrag);
+
+    const endPointer = (e) => {
+      if (!pointers.has(e.pointerId)) return;
+      pointers.delete(e.pointerId);
+      startGesture();
+    };
+    frame.addEventListener('pointerup', endPointer);
+    frame.addEventListener('pointercancel', endPointer);
+
+    frame.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const factor = Math.exp(-e.deltaY * 0.0015);
+      crop.scale = Math.max(1, Math.min(3.5, crop.scale * factor));
+      update();
+    }, { passive: false });
 
     reset.addEventListener('click', () => {
-      crop = { x: 50, y: 50 };
-      img.style.objectPosition = '50% 50%';
+      crop = { x: 50, y: 50, scale: 1 };
+      update();
     });
+
+    const replacePhoto = () => {
+      settled = true;
+      resolve('replace');
+      modal.close();
+    };
+    removeBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      replacePhoto();
+    });
+    replace.addEventListener('click', replacePhoto);
+
     ok.addEventListener('click', () => {
       settled = true;
-      resolve({ x: crop.x, y: crop.y });
+      resolve({ x: crop.x, y: crop.y, scale: crop.scale });
       modal.close();
     });
   });
