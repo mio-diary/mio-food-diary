@@ -1,0 +1,14 @@
+.DS_Store
+
+# 根目录的参考素材 / 反馈截图，不放进公开仓库
+/*.png
+/*.JPG
+/*.WEBP
+/*.MP4
+/*.docx
+
+# 本地交接文档、需求文档、素材脚本、启动脚本（含本机路径）
+PROJECT_MEMORY.md
+docs/
+tools/
+启动.command

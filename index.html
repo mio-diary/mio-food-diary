@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f7dfe0">
+  <title>Mio 的美食日记</title>
+  <link rel="icon" type="image/png" href="assets/icons/globe.png">
+  <link rel="preload" href="assets/font/fusion-pixel-12px-monospaced-zh_hans.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="css/main.css">
+</head>
+<body data-screen="opening">
+
+  <!-- 开场 -->
+  <section id="screen-opening" class="screen opening-screen active" tabindex="0" role="button" aria-label="点击进入点单界面">
+    <div class="stage opening-stage" data-w="1320" data-h="880">
+      <div class="opening-walk" aria-hidden="true">
+        <div class="sprite sprite-front"></div>
+      </div>
+      <div class="opening-stand">
+        <img src="assets/sprites/mio-standing.png" alt="Mio 捧着空盘子站在你面前" draggable="false">
+      </div>
+      <div class="opening-bubble" role="status">
+        <span class="bubble-name">MIO</span>
+        <p>您好，<br>今天想要吃什么？</p>
+      </div>
+    </div>
+    <div class="opening-hint">点击屏幕任意处进入点单</div>
+  </section>
+
+  <!-- 点单 -->
+  <section id="screen-order" class="screen order-screen">
+    <div class="stage order-stage" data-w="1320" data-h="880">
+      <img class="order-base" src="assets/img/02-order-bean.jpg" alt="Mio 在吧台后面等待点单，吧台上摊开着 MENU 菜单" draggable="false">
+      <img class="order-blink" src="assets/img/02-order-blink.png" alt="" draggable="false" aria-hidden="true">
+      <button class="menu-hit" id="menu-hit" aria-label="翻开 MENU 菜单，开始记录"></button>
+      <div class="menu-tip" id="menu-tip">点击 MENU 开始点餐</div>
+    </div>
+    <button class="book-back order-back" id="order-back" aria-label="回到首页">
+      <img src="assets/icons/back.png" alt="" draggable="false"><span>首页</span>
+    </button>
+  </section>
+
+  <!-- 书页 -->
+  <section id="screen-book" class="screen book-screen">
+    <div class="stage book-stage" data-w="1320" data-h="996">
+      <img class="book-page-img" src="assets/img/05-book-sway.png" alt="打开的美食日记本，左页挂着三个空相框，右页挂着糖果、冰淇淋和苹果" draggable="false">
+      <div class="book-sway-layer" id="book-sway-layer"></div>
+      <div class="book-date" id="book-date">12月8日</div>
+      <button class="book-date-arrow prev" id="date-prev" aria-label="看前一天">
+        <img src="assets/icons/back.png" alt="" draggable="false">
+      </button>
+      <button class="book-date-arrow next" id="date-next" aria-label="看后一天">
+        <img src="assets/icons/back.png" alt="" draggable="false">
+      </button>
+
+      <button class="book-hit camera-hit" id="book-camera" aria-label="拍下今天吃的东西"></button>
+      <button class="book-hit plus-hit" id="book-plus" aria-label="从相册选一张照片"></button>
+      <button class="book-globe" id="book-globe" aria-label="打开美食地图">
+        <img src="assets/icons/globe.png" alt="" draggable="false">
+      </button>
+      <button class="book-calendar" id="book-calendar" aria-label="打开日历">
+        <img src="assets/icons/calendar.png" alt="" draggable="false">
+      </button>
+
+      <div class="toast" id="book-toast" role="status" aria-live="polite"></div>
+    </div>
+    <button class="backup-btn" id="backup-btn" aria-label="数据备份">
+      <img src="assets/icons/backup.png" alt="" draggable="false"><span>备份</span>
+    </button>
+    <button class="account-btn" id="account-btn" aria-label="账号与云同步">
+      <img src="assets/icons/account.png" alt="" draggable="false"><span id="account-label">登录</span>
+    </button>
+    <button class="book-back" id="book-back" aria-label="回到吧台">
+      <img src="assets/icons/back.png" alt="" draggable="false"><span>吧台</span>
+    </button>
+  </section>
+
+  <!-- 评分 -->
+  <section id="screen-rating" class="screen rating-screen">
+    <div class="stage rating-stage" data-w="1376" data-h="1824">
+      <div class="rating-photo-wrap" id="rating-photo-wrap">
+        <img id="rating-photo" alt="今天吃的东西" draggable="false">
+      </div>
+      <img class="rating-page-img" src="assets/img/06-rating-interactive.png" alt="评分页面：挂着食物照片，下面有五星评分、文字评价、Memory 和 Today's Watching" draggable="false">
+
+      <button class="star-hit" data-star="1" style="--x:412.5;--y:969.5" aria-label="1 星"><span class="star-veil"></span></button>
+      <button class="star-hit" data-star="2" style="--x:550;--y:969.5" aria-label="2 星"><span class="star-veil"></span></button>
+      <button class="star-hit" data-star="3" style="--x:688;--y:970" aria-label="3 星"><span class="star-veil"></span></button>
+      <button class="star-hit" data-star="4" style="--x:826.5;--y:969.5" aria-label="4 星"><span class="star-veil"></span></button>
+      <button class="star-hit" data-star="5" style="--x:963.5;--y:969.5" aria-label="5 星"><span class="star-veil"></span></button>
+
+      <input class="review-input" id="review-input" maxlength="40" autocomplete="off" aria-label="写一句评价">
+
+      <button class="rating-hit done-hit" id="rating-done" aria-label="完成评分，回到日记"></button>
+      <button class="rating-hit memory-add-hit" id="memory-add" aria-label="添加 Memory 图片"></button>
+      <button class="view-chip memory-view" id="memory-view" hidden>
+        <img src="assets/icons/search.png" alt=""><span>查看图片 · <span id="memory-count">0</span></span>
+      </button>
+
+      <button class="rating-hit watch-add-hit" id="watch-add" aria-label="添加 Today's Watching 图片"></button>
+      <button class="view-chip watch-view" id="watch-view" hidden>
+        <img src="assets/icons/search.png" alt=""><span>查看</span>
+      </button>
+
+      <button class="place-chip" id="place-chip" aria-label="标记吃饭地点">
+        <img src="assets/icons/pin.png" alt="" draggable="false"><span id="place-text">标记地点</span>
+      </button>
+
+      <div class="toast" id="rating-toast" role="status" aria-live="polite"></div>
+    </div>
+  </section>
+
+  <!-- 地图 -->
+  <section id="screen-map" class="screen map-screen">
+    <div id="map" aria-label="Mio 的美食插画地图">
+      <svg class="map-illo" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+        <defs>
+          <pattern id="mapGrid" width="64" height="64" patternUnits="userSpaceOnUse">
+            <path d="M64 0H0V64" fill="none" stroke="#e6d6c1" stroke-width="1" opacity=".55"/>
+          </pattern>
+          <radialGradient id="mapVignette" cx="50%" cy="45%" r="75%">
+            <stop offset="58%" stop-color="#f3e7d5" stop-opacity="0"/>
+            <stop offset="100%" stop-color="#d5b99c" stop-opacity=".38"/>
+          </radialGradient>
+        </defs>
+        <rect width="1440" height="900" fill="#f3e7d5"/>
+        <rect width="1440" height="900" fill="url(#mapGrid)"/>
+        <path d="M-90 130 C 170 30, 330 150, 300 300 C 270 460, 70 480, -90 420 Z" fill="#dfe6d2" opacity=".55"/>
+        <path d="M 1170 10 C 1370 -30, 1530 110, 1460 250 C 1390 390, 1170 340, 1120 200 Z" fill="#dfe6d2" opacity=".45"/>
+        <path d="M 1090 650 C 1240 560, 1470 620, 1490 820 C 1500 950, 1170 950, 1070 850 Z" fill="#cadcdb" opacity=".42"/>
+        <path d="M -70 710 C 120 620, 270 700, 250 840 C 230 970, 0 970, -90 890 Z" fill="#cadcdb" opacity=".38"/>
+        <path d="M 110 930 C 300 740, 470 770, 630 610 C 770 470, 990 505, 1140 300" fill="none" stroke="#c8d9d8" stroke-width="30" opacity=".42" stroke-linecap="round"/>
+        <path d="M 110 930 C 300 740, 470 770, 630 610 C 770 470, 990 505, 1140 300" fill="none" stroke="#efe3d1" stroke-width="2" opacity=".5" stroke-dasharray="4 12"/>
+        <path d="M 30 250 C 210 190, 380 260, 520 200 C 680 130, 820 190, 960 120" fill="none" stroke="#e0cdb4" stroke-width="1.5" opacity=".55"/>
+        <path d="M 10 330 C 210 270, 400 340, 560 280 C 720 220, 900 280, 1060 205" fill="none" stroke="#e0cdb4" stroke-width="1.5" opacity=".4"/>
+        <path d="M 880 780 C 1030 710, 1210 770, 1400 700" fill="none" stroke="#e0cdb4" stroke-width="1.5" opacity=".45"/>
+        <g transform="translate(118, 748)" opacity=".72">
+          <circle r="34" fill="#f7eede" stroke="#c9a98c" stroke-width="2"/>
+          <path d="M0 -26 L8 4 L0 0 L-8 4 Z" fill="#d98f94" stroke="#8a5c5d" stroke-width="1"/>
+          <text y="-42" text-anchor="middle" font-size="13" fill="#8a6a52">N</text>
+        </g>
+        <g transform="translate(1198, 832)" opacity=".72">
+          <rect width="130" height="8" fill="#f7eede" stroke="#c9a98c"/>
+          <rect width="65" height="8" fill="#d9bfa4" stroke="#c9a98c"/>
+          <text x="0" y="25" font-size="11" fill="#8a6a52">illustrated map</text>
+        </g>
+        <rect width="1440" height="900" fill="url(#mapVignette)"/>
+      </svg>
+      <div id="map-leaflet"></div>
+      <div class="map-loading" id="map-loading">正在铺开地图…</div>
+    </div>
+    <div class="map-sheet" id="map-sheet" hidden></div>
+    <header class="map-header">
+      <span class="map-title">TRAVEL LOG — MIO</span>
+      <span class="map-stats" id="map-stats"></span>
+    </header>
+    <button class="map-back" id="map-back" aria-label="回到日记">
+      <img src="assets/icons/back.png" alt="" draggable="false"><span>日记</span>
+    </button>
+    <button class="map-replay" id="map-replay" hidden>再看一遍</button>
+    <div class="map-empty" id="map-empty" hidden>
+      <div class="map-empty-bear" aria-hidden="true"><div class="sprite sprite-front"></div></div>
+      <p class="map-empty-title">还没有打卡的地方</p>
+      <p class="map-empty-sub">在日记里给照片标上地点，<br>Mio 就会出发啦。</p>
+    </div>
+  </section>
+
+  <!-- 日历 -->
+  <section id="screen-calendar" class="screen calendar-screen">
+    <button class="book-back calendar-back" id="calendar-back" aria-label="回到日记">
+      <img src="assets/icons/back.png" alt="" draggable="false"><span>日记</span>
+    </button>
+    <div class="calendar-page">
+      <header class="calendar-head">
+        <button class="cal-nav" id="cal-prev" aria-label="上个月">
+          <img src="assets/icons/back.png" alt="" draggable="false">
+        </button>
+        <div class="cal-title">
+          <h1 id="cal-month">十二月</h1>
+          <div class="cal-year-row">
+            <button class="cal-year-nav" id="cal-prev-year" aria-label="上一年">
+              <img src="assets/icons/back.png" alt="" draggable="false">
+            </button>
+            <small id="cal-year">2026</small>
+            <button class="cal-year-nav next" id="cal-next-year" aria-label="下一年">
+              <img src="assets/icons/back.png" alt="" draggable="false">
+            </button>
+          </div>
+        </div>
+        <button class="cal-nav next" id="cal-next" aria-label="下个月">
+          <img src="assets/icons/back.png" alt="" draggable="false">
+        </button>
+      </header>
+
+      <div class="cal-weekdays">
+        <span>日</span><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span>
+      </div>
+      <div class="cal-grid" id="cal-grid"></div>
+
+      <section class="cal-summary">
+        <div class="cal-summary-text">
+          <p class="cal-summary-label">本月</p>
+          <p class="cal-count-line"><strong id="cal-count">0</strong><span>顿</span></p>
+          <p class="cal-shops" id="cal-shops">0 家店</p>
+        </div>
+        <div class="cal-collage" id="cal-collage"></div>
+      </section>
+      <p class="cal-hint">点有照片的日期，回到那天的日记</p>
+    </div>
+  </section>
+
+  <div class="rotate-tip" aria-hidden="true">↻ 手机横过来，画面更完整</div>
+  <div class="flower-layer" id="flower-layer" aria-hidden="true"></div>
+  <div id="modal-root"></div>
+
+  <script src="vendor/leaflet/leaflet.js"></script>
+  <script src="vendor/supabase/supabase.js"></script>
+  <script type="module" src="js/app.js"></script>
+  <script>
+    setTimeout(function () {
+      if (!window.__appBooted && !document.querySelector('.boot-error')) {
+        var box = document.createElement('div');
+        box.className = 'boot-error';
+        box.innerHTML = '<div><p>页面没有启动成功。</p>' +
+          '<p>请双击文件夹里的「启动.command」，用本地服务打开网站，不要直接双击 index.html。</p>' +
+          '<p>如果还是不行，请换 Chrome 打开。</p></div>';
+        document.body.appendChild(box);
+      }
+    }, 3000);
+  </script>
+</body>
+</html>

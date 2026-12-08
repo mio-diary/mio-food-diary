@@ -1,0 +1,1128 @@
+import {
+  openDB, putEntry, getEntriesByDate, processImageFile,
+  exportBackup, importBackup, uid,
+} from './db.js';
+import {
+  $, $$, registerScreen, showScreen, fitStages, toast, pickImage,
+  openModal, closeModal, confirmModal, downloadJSON, dateKey, formatCnDate,
+} from './ui.js';
+import { initMapScreen } from './map.js';
+import { initCalendar } from './calendar.js';
+import { SWAY_META } from './sway-assets.js';
+import { initAuth, isLoggedIn, logVisit, syncAll, queueSyncEntry, getSyncState } from './cloud.js';
+import { initAccount, maybeMigrateGuestData } from './account.js';
+
+let viewDate = new Date();
+let bookEntries = new Map();
+let bookUrls = [];
+let bookBusy = false;
+let brokenPhotoNoticeShown = false;
+
+let currentEntry = null;
+let ratingUrls = [];
+let ratingBusy = false;
+let saveTimer = null;
+let openingTimer = null;
+let menuTipUsed = false;
+let openingCanSkip = false;
+
+/* =========================================================
+   boot
+   ========================================================= */
+
+async function boot() {
+  window.__appBooted = true;
+
+  // 先确定登录状态和对应账号的本地数据库，再挂界面、读数据。
+  await initAuth();
+
+  wireOpening();
+  wireOrder();
+  wireBook();
+  wireRating();
+  wireBackup();
+  buildBookSway();
+  initFlowers();
+  initCalendar({
+    getActiveDate: () => viewDate,
+    openDate: (d) => {
+      viewDate = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+      showScreen('book');
+    },
+  });
+  initMapScreen();
+  initAccount();
+
+  registerScreen('opening', { onShow: startOpening });
+  registerScreen('book', {
+    onShow: () => {
+      loadBook();
+      maybeSyncOnBook();
+    },
+  });
+
+  preload();
+  fitStages();
+  showScreen('opening');
+
+  try {
+    await openDB();
+  } catch (err) {
+    console.error(err);
+    showDbError(err);
+  }
+
+  logVisit('opening');
+
+  if (isLoggedIn()) {
+    maybeMigrateGuestData()
+      .then((migrated) => {
+        if (migrated && migrated.imported) {
+          toast($('#book-toast'), `把 ${migrated.imported} 条本机日记带进账号了`, 3600);
+          loadBook();
+        }
+        return syncAll();
+      })
+      .then(handleSyncResult)
+      .catch((err) => console.warn('启动同步失败', err));
+  }
+
+  window.addEventListener('mio-sync-done', (event) => {
+    const res = event.detail;
+    if (res && res.ok) loadBook();
+  });
+}
+
+let lastBookSyncAt = 0;
+
+function handleSyncResult(res) {
+  if (!res) return;
+  if (res.ok) {
+    const parts = [];
+    if (res.pushed) parts.push(`上传 ${res.pushed} 条`);
+    if (res.pulled) parts.push(`下载 ${res.pulled} 条`);
+    if (parts.length) {
+      toast($('#book-toast'), `云端同步完成：${parts.join('，')}`, 3600);
+      loadBook();
+    }
+  } else if (res.failed) {
+    toast($('#book-toast'), '云端同步有部分失败，之后会自动重试', 4200);
+  }
+}
+
+function maybeSyncOnBook() {
+  if (!isLoggedIn()) return;
+  const state = getSyncState();
+  if (state.syncing) return;
+  if (Date.now() - lastBookSyncAt < 30000) return;
+  lastBookSyncAt = Date.now();
+  syncAll().then(handleSyncResult).catch((err) => console.warn('书页同步失败', err));
+}
+
+function initFlowers() {
+  const layer = $('#flower-layer');
+  if (!layer) return;
+  const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)');
+  document.addEventListener('click', (e) => {
+    if (reduce && reduce.matches) return;
+    if (e.button != null && e.button !== 0) return;
+
+    const count = 5 + Math.floor(Math.random() * 2);
+    for (let i = 0; i < count; i++) {
+      const flower = document.createElement('span');
+      flower.className = 'flower';
+      const size = 14 + Math.random() * 12;
+      const rise = 70 + Math.random() * 60;
+      const dx = (Math.random() * 2 - 1) * 18;
+      const x = e.clientX + (Math.random() * 2 - 1) * 18;
+      const y = e.clientY + (Math.random() * 2 - 1) * 14;
+      flower.style.left = `${x}px`;
+      flower.style.top = `${y}px`;
+      flower.style.width = `${size}px`;
+      flower.style.height = `${size}px`;
+      flower.style.animationDelay = `${Math.random() * 70}ms`;
+      flower.style.setProperty('--rise', `${rise}px`);
+      flower.style.setProperty('--dx', `${dx}px`);
+      flower.style.setProperty('--r0', `${-14 + Math.random() * 20}deg`);
+      flower.style.setProperty('--r1', `${-8 + Math.random() * 34}deg`);
+      layer.appendChild(flower);
+      setTimeout(() => flower.remove(), 1100);
+    }
+  }, { passive: true });
+}
+
+function preload() {
+  const urls = [
+    'assets/sprites/mio-standing.png',
+    'assets/img/02-order-bean.jpg',
+    'assets/img/02-order-blink.png',
+    'assets/img/05-book-sway.png',
+    'assets/img/06-rating-interactive.png',
+    'assets/sprites/walk-front.png',
+    'assets/sprites/walk-right.png',
+    'assets/sprites/walk-back.png',
+    'assets/sprites/walk-left.png',
+    ...SWAY_META.frames.flatMap((f) => [f.sprite, f.mask]),
+    ...SWAY_META.decos.map((d) => d.sprite),
+  ];
+  for (const u of urls) {
+    const img = new Image();
+    img.src = u;
+  }
+}
+
+/* =========================================================
+   opening
+   ========================================================= */
+
+function wireOpening() {
+  const screen = $('#screen-opening');
+
+  const enter = () => {
+    if (screen.classList.contains('arrived')) showScreen('order');
+  };
+
+  screen.addEventListener('click', enter);
+  screen.addEventListener('keydown', (e) => {
+    if ((e.key === 'Enter' || e.key === ' ') && screen.classList.contains('arrived')) {
+      e.preventDefault();
+      enter();
+    }
+  });
+}
+
+function startOpening() {
+  const screen = $('#screen-opening');
+  screen.classList.remove('arrived');
+  clearTimeout(openingTimer);
+
+  const walk = $('.opening-walk', screen);
+  walk.style.animation = 'none';
+  void walk.offsetWidth;
+  walk.style.animation = '';
+
+  if (openingCanSkip) {
+    openingCanSkip = false;
+    screen.classList.add('arrived');
+    return;
+  }
+
+  openingTimer = setTimeout(() => screen.classList.add('arrived'), 2600);
+}
+
+/* =========================================================
+   order
+   ========================================================= */
+
+function wireOrder() {
+  const tip = $('#menu-tip');
+  $('#menu-hit').addEventListener('click', () => {
+    menuTipUsed = true;
+    tip.classList.add('used');
+    showScreen('book');
+  });
+  $('#order-back').addEventListener('click', () => {
+    openingCanSkip = true;
+    showScreen('opening');
+  });
+  registerScreen('order', {
+    onShow: () => tip.classList.toggle('used', menuTipUsed),
+  });
+}
+
+/* =========================================================
+   book
+   ========================================================= */
+
+function wireBook() {
+  $('#book-camera').addEventListener('click', () => addPhotoToBook({ capture: true }));
+  $('#book-plus').addEventListener('click', () => addPhotoToBook({ capture: false }));
+  $('#book-globe').addEventListener('click', () => showScreen('map'));
+  $('#book-calendar').addEventListener('click', () => showScreen('calendar'));
+  $('#book-back').addEventListener('click', () => showScreen('order'));
+
+  $('#date-prev').addEventListener('click', () => shiftBookDate(-1));
+  $('#date-next').addEventListener('click', () => shiftBookDate(1));
+}
+
+function buildBookSway() {
+  const layer = $('#book-sway-layer');
+  if (!layer) return;
+  layer.innerHTML = '';
+
+  for (const f of SWAY_META.frames) {
+    const hang = document.createElement('div');
+    hang.className = 'hang';
+    hang.style.left = f.x + 'px';
+    hang.style.top = f.y + 'px';
+
+    const inner = document.createElement('div');
+    inner.className = 'hang-inner';
+    inner.style.width = f.w + 'px';
+    inner.style.height = f.h + 'px';
+    inner.style.transformOrigin = `${f.pivotX}px ${f.pivotY}px`;
+    inner.style.animationDuration = f.dur + 's';
+    inner.style.animationDelay = f.delay + 's';
+    inner.style.setProperty('--amp', '1.2deg');
+
+    const photo = document.createElement('div');
+    photo.className = 'hang-photo';
+    photo.dataset.slot = f.slot;
+    photo.style.left = f.innerX + 'px';
+    photo.style.top = f.innerY + 'px';
+    photo.style.width = f.innerW + 'px';
+    photo.style.height = f.innerH + 'px';
+    photo.style.webkitMaskImage = `url("${f.mask}")`;
+    photo.style.maskImage = `url("${f.mask}")`;
+
+    const art = document.createElement('img');
+    art.className = 'hang-art';
+    art.src = f.sprite;
+    art.alt = '';
+    art.draggable = false;
+
+    const hit = document.createElement('button');
+    hit.type = 'button';
+    hit.className = 'hang-hit';
+    hit.dataset.slot = f.slot;
+    hit.setAttribute('aria-label', `第 ${f.slot + 1} 个相框`);
+    hit.style.left = f.innerX + 'px';
+    hit.style.top = f.innerY + 'px';
+    hit.style.width = f.innerW + 'px';
+    hit.style.height = f.innerH + 'px';
+    hit.addEventListener('click', () => {
+      const entry = bookEntries.get(f.slot);
+      if (entry) openRating(entry);
+      else addPhotoToBook({ preferredSlot: f.slot });
+    });
+
+    inner.append(photo, art, hit);
+    hang.append(inner);
+    layer.append(hang);
+  }
+
+  for (const d of SWAY_META.decos) {
+    const hang = document.createElement('div');
+    hang.className = 'hang';
+    hang.style.left = d.x + 'px';
+    hang.style.top = d.y + 'px';
+
+    const inner = document.createElement('div');
+    inner.className = 'hang-inner';
+    inner.style.width = d.w + 'px';
+    inner.style.height = d.h + 'px';
+    inner.style.transformOrigin = `${d.pivotX}px ${d.pivotY}px`;
+    inner.style.animationDuration = d.dur + 's';
+    inner.style.animationDelay = d.delay + 's';
+    inner.style.setProperty('--amp', '1.8deg');
+
+    const art = document.createElement('img');
+    art.className = 'hang-art';
+    art.src = d.sprite;
+    art.alt = '';
+    art.draggable = false;
+
+    inner.append(art);
+    hang.append(inner);
+    layer.append(hang);
+  }
+}
+
+function shiftBookDate(delta) {
+  const next = new Date(viewDate.getFullYear(), viewDate.getMonth(), viewDate.getDate() + delta);
+  if (dateKey(next) > dateKey(new Date())) return;
+  viewDate = next;
+  loadBook();
+}
+
+async function loadBook() {
+  const key = dateKey(viewDate);
+  $('#book-date').textContent = formatCnDate(viewDate);
+  $('#date-next').disabled = key >= dateKey(new Date());
+  try {
+    const entries = await getEntriesByDate(key);
+    entries.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+    bookEntries = new Map();
+    let broken = 0;
+    for (const e of entries) {
+      if (e.__brokenPhotos) broken += e.__brokenPhotos;
+      if (Number.isInteger(e.slot) && e.slot >= 0 && e.slot < 3 && e.food) {
+        bookEntries.set(e.slot, e);
+      }
+    }
+    if (broken && !brokenPhotoNoticeShown) {
+      brokenPhotoNoticeShown = true;
+      toast($('#book-toast'), '有旧照片读不出来了，可以重新添加', 4000);
+    }
+    renderBook();
+  } catch (err) {
+    console.error(err);
+    toast($('#book-toast'), '读取日记失败了');
+  }
+}
+
+function renderBook() {
+  const oldUrls = bookUrls;
+  bookUrls = [];
+
+  for (let slot = 0; slot < 3; slot++) {
+    const wrap = $(`.hang-photo[data-slot="${slot}"]`);
+    if (!wrap) continue;
+    const entry = bookEntries.get(slot);
+    let img = wrap.querySelector('img');
+
+    if (entry && entry.food) {
+      if (!img) {
+        img = document.createElement('img');
+        img.alt = '';
+        img.addEventListener('load', () => wrap.classList.add('filled'));
+        img.addEventListener('error', () => {
+          wrap.classList.remove('filled');
+          img.removeAttribute('src');
+          if (!brokenPhotoNoticeShown) {
+            brokenPhotoNoticeShown = true;
+            toast($('#book-toast'), '有一张照片读不出来了，可以重新添加', 4000);
+          }
+        });
+        wrap.appendChild(img);
+      }
+      wrap.classList.remove('filled');
+      img.style.objectPosition = cropStyle(entry.foodCrop);
+      const url = URL.createObjectURL(entry.food);
+      bookUrls.push(url);
+      img.src = url;
+    } else {
+      if (img) img.remove();
+      wrap.classList.remove('filled');
+    }
+  }
+
+  // Deliberately keep old object URLs alive for this session. WebKit can log
+  // "NotReadableError" if a blob URL is revoked while an <img> still decodes it.
+  void oldUrls;
+}
+
+async function addPhotoToBook({ capture = false, preferredSlot = null } = {}) {
+  if (bookBusy) return;
+  if (bookEntries.size >= 3) {
+    toast($('#book-toast'), '今天的三个相框都放满啦');
+    return;
+  }
+
+  const file = await pickImage({ capture });
+  if (!file) return;
+
+  bookBusy = true;
+  toast($('#book-toast'), '正在准备照片…', 4000);
+
+  try {
+    const blob = await processImageFile(file);
+    const crop = await openCropModal(blob);
+    if (!crop) {
+      toast($('#book-toast'), '这次先不放了', 1600);
+      return;
+    }
+    let slot = preferredSlot;
+    if (slot == null || bookEntries.has(slot)) {
+      slot = [0, 1, 2].find((s) => !bookEntries.has(s));
+    }
+    if (slot == null) {
+      toast($('#book-toast'), '今天的三个相框都放满啦');
+      return;
+    }
+
+    const entry = {
+      id: uid(),
+      date: dateKey(viewDate),
+      slot,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      food: blob,
+      foodCrop: crop,
+      rating: 0,
+      review: '',
+      memory: [],
+      watching: null,
+      place: null,
+      photoDirty: true,
+      foodPath: null,
+      memoryPaths: [],
+      watchingPath: null,
+    };
+
+    await putEntry(entry);
+    queueSyncEntry(entry);
+    bookEntries.set(slot, entry);
+    renderBook();
+    toast($('#book-toast'), '放好啦，点一下照片就能打分');
+  } catch (err) {
+    console.error(err);
+    toast($('#book-toast'), err.message || '照片保存失败，换一张试试');
+  } finally {
+    bookBusy = false;
+  }
+}
+
+/* =========================================================
+   rating
+   ========================================================= */
+
+function wireRating() {
+  $$('.star-hit').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!currentEntry) return;
+      const rating = Number(btn.dataset.star);
+      currentEntry.rating = rating;
+      updateStars(rating);
+      scheduleSave();
+    });
+  });
+
+  const input = $('#review-input');
+  input.addEventListener('input', () => {
+    if (!currentEntry) return;
+    currentEntry.review = input.value.slice(0, 40);
+    scheduleSave();
+  });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      input.blur();
+      scheduleSave();
+    }
+  });
+
+  $('#rating-done').addEventListener('click', async () => {
+    await saveNow();
+    showScreen('book');
+  });
+
+  $('#memory-add').addEventListener('click', addMemory);
+  $('#watch-add').addEventListener('click', addWatching);
+  $('#memory-view').addEventListener('click', () => openGallery('memory'));
+  $('#watch-view').addEventListener('click', () => openGallery('watching'));
+  $('#place-chip').addEventListener('click', openLocationModal);
+}
+
+function openRating(entry) {
+  currentEntry = entry;
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  populateRating();
+  showScreen('rating');
+}
+
+function populateRating() {
+  const e = currentEntry;
+  if (!e) return;
+
+  updateStars(e.rating || 0);
+  $('#review-input').value = e.review || '';
+  renderRatingMedia();
+  updatePlaceChip();
+  const t = $('#rating-toast');
+  t.classList.remove('show');
+}
+
+function updateStars(rating) {
+  $$('.star-hit').forEach((btn) => {
+    const v = Number(btn.dataset.star);
+    btn.classList.toggle('lit', v <= rating);
+    btn.setAttribute('aria-pressed', v <= rating ? 'true' : 'false');
+  });
+}
+
+function renderRatingMedia() {
+  const oldUrls = ratingUrls;
+  ratingUrls = [];
+
+  if (currentEntry) {
+    const photo = $('#rating-photo');
+    photo.onload = () => { photo.style.display = ''; };
+    photo.onerror = () => {
+      photo.style.display = 'none';
+      photo.removeAttribute('src');
+    };
+
+    if (currentEntry.food) {
+      photo.style.display = '';
+      photo.style.objectPosition = cropStyle(currentEntry.foodCrop);
+      const url = URL.createObjectURL(currentEntry.food);
+      ratingUrls.push(url);
+      photo.src = url;
+    } else {
+      photo.removeAttribute('src');
+      photo.style.display = 'none';
+    }
+
+    renderMediaChips();
+  }
+
+  // Kept alive on purpose; see renderBook().
+  void oldUrls;
+}
+
+function cropStyle(crop) {
+  if (!crop || !Number.isFinite(crop.x) || !Number.isFinite(crop.y)) return '50% 50%';
+  return `${crop.x}% ${crop.y}%`;
+}
+
+function clampPct(value) {
+  return Math.max(0, Math.min(100, value));
+}
+
+function openCropModal(blob) {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(blob);
+    let settled = false;
+
+    const body = document.createElement('div');
+    const frame = document.createElement('div');
+    frame.className = 'crop-frame';
+    const img = document.createElement('img');
+    img.src = url;
+    img.alt = '';
+    img.draggable = false;
+    img.style.objectPosition = '50% 50%';
+    frame.appendChild(img);
+
+    const hint = document.createElement('p');
+    hint.className = 'crop-hint';
+    hint.textContent = '拖动照片，让食物落在画框中间（上下、左右都可以）';
+
+    const row = document.createElement('div');
+    row.className = 'btn-row';
+    const reset = document.createElement('button');
+    reset.className = 'btn';
+    reset.type = 'button';
+    reset.textContent = '重置';
+    const ok = document.createElement('button');
+    ok.className = 'btn pink';
+    ok.type = 'button';
+    ok.textContent = '完成';
+    row.append(reset, ok);
+    body.append(frame, hint, row);
+
+    let crop = { x: 50, y: 50 };
+    let drag = null;
+
+    const modal = openModal({
+      title: '调整照片位置',
+      body,
+      onClose: () => {
+        setTimeout(() => URL.revokeObjectURL(url), 2000);
+        if (!settled) {
+          settled = true;
+          resolve(null);
+        }
+      },
+    });
+
+    frame.addEventListener('pointerdown', (e) => {
+      if (e.button != null && e.button !== 0) return;
+      frame.setPointerCapture?.(e.pointerId);
+      drag = { x: e.clientX, y: e.clientY, cx: crop.x, cy: crop.y };
+    });
+    frame.addEventListener('pointermove', (e) => {
+      if (!drag) return;
+      const k = 0.32;
+      crop = {
+        x: clampPct(drag.cx - (e.clientX - drag.x) * k),
+        y: clampPct(drag.cy - (e.clientY - drag.y) * k),
+      };
+      img.style.objectPosition = `${crop.x}% ${crop.y}%`;
+    });
+    const endDrag = () => { drag = null; };
+    frame.addEventListener('pointerup', endDrag);
+    frame.addEventListener('pointercancel', endDrag);
+
+    reset.addEventListener('click', () => {
+      crop = { x: 50, y: 50 };
+      img.style.objectPosition = '50% 50%';
+    });
+    ok.addEventListener('click', () => {
+      settled = true;
+      resolve({ x: crop.x, y: crop.y });
+      modal.close();
+    });
+  });
+}
+
+function renderMediaChips() {
+  const memory = currentEntry && Array.isArray(currentEntry.memory) ? currentEntry.memory : [];
+  const memoryCount = $('#memory-count');
+  const memoryView = $('#memory-view');
+  const watchView = $('#watch-view');
+  if (memoryCount) memoryCount.textContent = String(memory.length);
+  if (memoryView) memoryView.hidden = memory.length === 0;
+  if (watchView) watchView.hidden = !(currentEntry && currentEntry.watching);
+}
+
+function openGallery(kind) {
+  if (!currentEntry) return;
+  const isMemory = kind === 'memory';
+  const items = isMemory
+    ? (Array.isArray(currentEntry.memory) ? currentEntry.memory.slice() : [])
+    : (currentEntry.watching ? [currentEntry.watching] : []);
+  if (!items.length) return;
+
+  const urls = items.map((blob) => URL.createObjectURL(blob));
+  let selected = 0;
+
+  const body = document.createElement('div');
+  const main = document.createElement('div');
+  main.className = 'gallery-main';
+  const mainImg = document.createElement('img');
+  mainImg.alt = '';
+  mainImg.addEventListener('error', () => { mainImg.style.display = 'none'; });
+  main.appendChild(mainImg);
+
+  const thumbs = document.createElement('div');
+  thumbs.className = 'gallery-thumbs';
+
+  const noteInput = document.createElement('textarea');
+  noteInput.className = 'gallery-note-input';
+  noteInput.maxLength = 80;
+  noteInput.placeholder = isMemory ? '写一句关于这段回忆的话…' : '写一句关于这顿饭的电子榨菜…';
+  noteInput.value = (isMemory ? currentEntry.memoryNote : currentEntry.watchingNote) || '';
+  noteInput.setAttribute('aria-label', isMemory ? 'Memory 评论' : "Today's Watching 评论");
+
+  const actions = document.createElement('div');
+  actions.className = 'btn-row';
+
+  const note = document.createElement('p');
+  note.className = 'gallery-note';
+  note.textContent = isMemory
+    ? '这些是这顿饭的回忆图片，点小图可以切换查看。'
+    : '这顿饭的电子榨菜。';
+
+  body.append(main, thumbs, noteInput, actions, note);
+
+  let modal = null;
+  let noteTimer = null;
+  noteInput.addEventListener('input', () => {
+    if (!currentEntry) return;
+    if (isMemory) currentEntry.memoryNote = noteInput.value.slice(0, 80);
+    else currentEntry.watchingNote = noteInput.value.slice(0, 80);
+    clearTimeout(noteTimer);
+    noteTimer = setTimeout(() => { saveNow(); }, 350);
+  });
+
+  const render = () => {
+    if (!items.length) return;
+    selected = Math.max(0, Math.min(selected, items.length - 1));
+    mainImg.style.display = '';
+    mainImg.src = urls[selected];
+    thumbs.innerHTML = '';
+    items.forEach((blob, i) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'gallery-thumb' + (i === selected ? ' active' : '');
+      btn.setAttribute('aria-label', `查看第 ${i + 1} 张图片`);
+      const im = document.createElement('img');
+      im.src = urls[i];
+      im.alt = '';
+      im.addEventListener('error', () => { im.style.display = 'none'; });
+      btn.appendChild(im);
+      btn.addEventListener('click', () => { selected = i; render(); });
+      thumbs.appendChild(btn);
+    });
+  };
+
+  const rebuildActions = () => {
+    actions.innerHTML = '';
+    if (isMemory) {
+      const removeBtn = document.createElement('button');
+      removeBtn.className = 'btn';
+      removeBtn.type = 'button';
+      removeBtn.textContent = '移除这张';
+      removeBtn.addEventListener('click', async () => {
+        const removedUrl = urls.splice(selected, 1)[0];
+        items.splice(selected, 1);
+        currentEntry.memory.splice(selected, 1);
+        currentEntry.photoDirty = true;
+        setTimeout(() => URL.revokeObjectURL(removedUrl), 1500);
+        await saveNow();
+        renderRatingMedia();
+        if (!items.length) {
+          if (modal) modal.close();
+          toast($('#rating-toast'), 'Memory 清空啦');
+          return;
+        }
+        render();
+        rebuildActions();
+      });
+      actions.appendChild(removeBtn);
+    } else {
+      const replaceBtn = document.createElement('button');
+      replaceBtn.className = 'btn pink';
+      replaceBtn.type = 'button';
+      replaceBtn.textContent = '更换图片';
+      replaceBtn.addEventListener('click', () => {
+        if (modal) modal.close();
+        addWatching();
+      });
+      const removeBtn = document.createElement('button');
+      removeBtn.className = 'btn';
+      removeBtn.type = 'button';
+      removeBtn.textContent = '移除';
+      removeBtn.addEventListener('click', async () => {
+        currentEntry.watching = null;
+        currentEntry.photoDirty = true;
+        await saveNow();
+        renderRatingMedia();
+        if (modal) modal.close();
+        toast($('#rating-toast'), '电子榨菜移除啦');
+      });
+      actions.append(replaceBtn, removeBtn);
+    }
+  };
+
+  render();
+  rebuildActions();
+
+  modal = openModal({
+    title: isMemory ? 'Memory 图片' : "Today's Watching",
+    body,
+    onClose: () => {
+      clearTimeout(noteTimer);
+      saveNow();
+      setTimeout(() => {
+        for (const url of urls) URL.revokeObjectURL(url);
+      }, 1500);
+    },
+  });
+}
+
+function updatePlaceChip() {
+  const span = $('#place-text');
+  if (currentEntry && currentEntry.place && currentEntry.place.name) {
+    span.textContent = currentEntry.place.name;
+  } else {
+    span.textContent = '标记地点';
+  }
+}
+
+function scheduleSave() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(saveNow, 350);
+}
+
+async function saveNow() {
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  if (!currentEntry) return;
+  try {
+    currentEntry.updatedAt = Date.now();
+    await putEntry(currentEntry);
+    queueSyncEntry(currentEntry);
+  } catch (err) {
+    console.error(err);
+    toast($('#rating-toast'), '保存失败，请检查浏览器存储空间');
+  }
+}
+
+async function addMemory() {
+  if (!currentEntry || ratingBusy) return;
+  const memory = currentEntry.memory || [];
+  if (memory.length >= 6) {
+    toast($('#rating-toast'), 'Memory 已经放满 6 张啦');
+    return;
+  }
+
+  const file = await pickImage();
+  if (!file) return;
+
+  ratingBusy = true;
+  toast($('#rating-toast'), '正在保存回忆…', 4000);
+  try {
+    const blob = await processImageFile(file);
+    currentEntry.memory = memory;
+    currentEntry.memory.push(blob);
+    currentEntry.photoDirty = true;
+    await saveNow();
+    renderRatingMedia();
+    toast($('#rating-toast'), '回忆收好啦');
+  } catch (err) {
+    console.error(err);
+    toast($('#rating-toast'), err.message || '图片保存失败');
+  } finally {
+    ratingBusy = false;
+  }
+}
+
+async function addWatching() {
+  if (!currentEntry || ratingBusy) return;
+
+  const file = await pickImage();
+  if (!file) return;
+
+  ratingBusy = true;
+  toast($('#rating-toast'), '正在保存电子榨菜…', 4000);
+  try {
+    const blob = await processImageFile(file);
+    currentEntry.watching = blob;
+    currentEntry.photoDirty = true;
+    await saveNow();
+    renderRatingMedia();
+    toast($('#rating-toast'), '电子榨菜收好啦');
+  } catch (err) {
+    console.error(err);
+    toast($('#rating-toast'), err.message || '图片保存失败');
+  } finally {
+    ratingBusy = false;
+  }
+}
+
+/* ---------- location modal ---------- */
+
+function openLocationModal() {
+  if (!currentEntry) return;
+
+  const body = document.createElement('div');
+
+  const currentBox = document.createElement('div');
+  const searchRow = document.createElement('div');
+  searchRow.className = 'loc-search';
+  const input = document.createElement('input');
+  input.className = 'modal-input';
+  input.type = 'text';
+  input.enterKeyHint = 'search';
+  input.placeholder = '搜店名或地名，比如：学校食堂';
+  input.autocomplete = 'off';
+  const searchBtn = document.createElement('button');
+  searchBtn.className = 'btn';
+  searchBtn.type = 'button';
+  searchBtn.textContent = '搜索';
+  searchRow.append(input, searchBtn);
+
+  const status = document.createElement('p');
+  status.className = 'loc-status';
+
+  const results = document.createElement('div');
+  results.className = 'loc-results';
+
+  const note = document.createElement('p');
+  note.className = 'loc-note';
+  note.textContent = '地点搜索由 OpenStreetMap 提供，需要联网。';
+
+  body.append(currentBox, searchRow, status, results, note);
+
+  const refreshCurrent = () => {
+    currentBox.innerHTML = '';
+    if (currentEntry.place && currentEntry.place.name) {
+      const text = document.createElement('span');
+      text.textContent = '已标记：' + currentEntry.place.name + '　';
+      const clear = document.createElement('button');
+      clear.className = 'btn';
+      clear.type = 'button';
+      clear.style.minHeight = '34px';
+      clear.style.padding = '3px 10px';
+      clear.style.fontSize = '14px';
+      clear.style.marginLeft = '6px';
+      clear.textContent = '清除地点';
+      clear.addEventListener('click', async () => {
+        currentEntry.place = null;
+        await saveNow();
+        updatePlaceChip();
+        refreshCurrent();
+        toast($('#rating-toast'), '地点已清除');
+      });
+      currentBox.append(text, clear);
+    } else {
+      currentBox.textContent = '还没有标记地点';
+    }
+  };
+  refreshCurrent();
+
+  const { close } = openModal({
+    title: '在哪里吃的？',
+    body,
+    focusSelector: 'input[type="search"]',
+  });
+
+  let controller = null;
+  let debounceTimer = null;
+
+  const doSearch = async (q) => {
+    const query = String(q || '').trim();
+    if (query.length < 2) {
+      status.textContent = '至少输入两个字再搜索';
+      return;
+    }
+    if (controller) controller.abort();
+    controller = new AbortController();
+    status.textContent = '正在找…';
+    results.innerHTML = '';
+
+    try {
+      const url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&accept-language=zh-CN&q=' +
+        encodeURIComponent(query);
+      const res = await fetch(url, {
+        signal: controller.signal,
+        headers: { Accept: 'application/json' },
+      });
+      if (!res.ok) throw new Error('search failed');
+      const data = await res.json();
+      if (!data.length) {
+        status.textContent = '没有找到，换个说法试试（比如“学校食堂”）';
+        return;
+      }
+      status.textContent = '';
+      for (const item of data) {
+        const btn = document.createElement('button');
+        btn.className = 'loc-result';
+        btn.type = 'button';
+
+        const nameEl = document.createElement('span');
+        nameEl.className = 'name';
+        nameEl.textContent = item.name || String(item.display_name || '').split(',')[0] || '未命名地点';
+
+        const addrEl = document.createElement('span');
+        addrEl.className = 'addr';
+        addrEl.textContent = item.display_name || '';
+
+        btn.append(nameEl, addrEl);
+        btn.addEventListener('click', async () => {
+          const lat = parseFloat(item.lat);
+          const lon = parseFloat(item.lon);
+          if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+          currentEntry.place = {
+            name: nameEl.textContent.slice(0, 80),
+            address: (item.display_name || '').slice(0, 200),
+            lat,
+            lon,
+          };
+          await saveNow();
+          updatePlaceChip();
+          toast($('#rating-toast'), '地点记好啦');
+          close();
+        });
+
+        results.appendChild(btn);
+      }
+    } catch (err) {
+      if (err.name === 'AbortError') return;
+      console.error(err);
+      status.textContent = '搜索暂时不可用，请稍后再试';
+    }
+  };
+
+  searchBtn.addEventListener('click', () => doSearch(input.value));
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      doSearch(input.value);
+    }
+  });
+  input.addEventListener('input', () => {
+    clearTimeout(debounceTimer);
+    const q = input.value.trim();
+    if (q.length >= 2) debounceTimer = setTimeout(() => doSearch(q), 650);
+  });
+}
+
+/* =========================================================
+   backup
+   ========================================================= */
+
+function wireBackup() {
+  $('#backup-btn').addEventListener('click', openBackupModal);
+}
+
+function openBackupModal() {
+  const body = document.createElement('div');
+
+  const intro = document.createElement('p');
+  intro.className = 'backup-note';
+  intro.textContent = '照片和日记保存在这个浏览器里。清缓存、换浏览器或换电脑时，数据不会自动跟过去。建议偶尔导出一份备份。';
+
+  const row = document.createElement('div');
+  row.className = 'btn-row';
+
+  const exportBtn = document.createElement('button');
+  exportBtn.className = 'btn pink';
+  exportBtn.type = 'button';
+  exportBtn.textContent = '导出备份';
+
+  const importBtn = document.createElement('button');
+  importBtn.className = 'btn';
+  importBtn.type = 'button';
+  importBtn.textContent = '导入备份';
+
+  row.append(exportBtn, importBtn);
+
+  const status = document.createElement('p');
+  status.className = 'backup-status';
+
+  body.append(intro, row, status);
+
+  openModal({ title: '数据备份', body });
+
+  exportBtn.addEventListener('click', async () => {
+    exportBtn.disabled = true;
+    status.textContent = '正在打包照片，请稍等…';
+    try {
+      const data = await exportBackup();
+      downloadJSON(data, `粉熊美食日记-备份-${dateKey()}.json`);
+      status.textContent = `已导出 ${data.entries.length} 条记录，请把下载的文件收好。`;
+    } catch (err) {
+      console.error(err);
+      status.textContent = '导出失败：' + (err.message || '请稍后再试');
+    } finally {
+      exportBtn.disabled = false;
+    }
+  });
+
+  importBtn.addEventListener('click', () => {
+    const fileInput = document.createElement('input');
+    fileInput.type = 'file';
+    fileInput.accept = 'application/json,.json';
+    fileInput.addEventListener('change', async () => {
+      const file = fileInput.files && fileInput.files[0];
+      if (!file) return;
+      status.textContent = '正在读取备份…';
+      try {
+        const data = JSON.parse(await file.text());
+        if (!data || data.app !== 'pink-bear-food-diary' || !Array.isArray(data.entries)) {
+          throw new Error('这不是粉熊美食日记的备份文件');
+        }
+        const ok = await confirmModal(
+          `备份里有 ${data.entries.length} 条记录。导入后会合并到现有日记里，同一条记录会被覆盖。继续吗？`
+        );
+        if (!ok) return;
+        toast($('#book-toast'), '正在导入照片，请稍等…', 5000);
+        const count = await importBackup(data);
+        await loadBook();
+        if (isLoggedIn()) syncAll();
+        toast($('#book-toast'), `导入完成，共 ${count} 条记录`);
+      } catch (err) {
+        console.error(err);
+        toast($('#book-toast'), '导入失败：' + (err.message || '文件读不出来'), 4000);
+      }
+    });
+    fileInput.click();
+  });
+}
+
+/* =========================================================
+   storage errors / last-minute saves
+   ========================================================= */
+
+function showDbError(err) {
+  const body = document.createElement('div');
+  const p1 = document.createElement('p');
+  p1.textContent = '浏览器没有允许保存本地数据。现在可以浏览，但照片和日记可能存不下来。';
+  const p2 = document.createElement('p');
+  p2.textContent = '请双击项目文件夹里的「启动.command」，用本地服务打开网站；如果还是不行，换 Chrome 再试试。';
+  body.append(p1, p2);
+  openModal({ title: '存储不可用', body });
+  console.error(err);
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') saveNow();
+});
+window.addEventListener('pagehide', () => saveNow());
+
+boot();
