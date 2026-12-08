@@ -534,8 +534,9 @@ async function removeBookPhoto(slot) {
 
     bookEntries.delete(slot);
     renderBook();
-    toast($('#book-toast'), '删掉啦，重新选一张吧', 2200);
-    await addPhotoToBook({ preferredSlot: slot, capture: false });
+    // 不在这里自动调文件选择器：iOS 在 await 之后可能不再允许弹出。
+    // 留空相框，用户点一下就能重新选（那一下是直接手势，最稳）。
+    toast($('#book-toast'), '删掉啦，点空相框重新选一张', 2600);
   } catch (err) {
     console.error(err);
     toast($('#book-toast'), '删除失败，稍后再试', 3000);
@@ -569,8 +570,7 @@ async function deleteCurrentMeal() {
     currentEntry = null;
     renderBook();
     showScreen('book');
-    toast($('#book-toast'), '删掉啦，重新选一张吧', 2200);
-    await addPhotoToBook({ preferredSlot: slot, capture: false });
+    toast($('#book-toast'), '删掉啦，点空相框重新选一张', 2600);
   } catch (err) {
     console.error(err);
     toast($('#rating-toast'), '删除失败，稍后再试', 3000);
