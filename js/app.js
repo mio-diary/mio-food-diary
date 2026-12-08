@@ -13,6 +13,7 @@ import { initAuth, isLoggedIn, logVisit, syncAll, queueSyncEntry, getSyncState, 
 import { initAccount, maybeMigrateGuestData } from './account.js';
 import { initAudio } from './audio.js';
 import { applyCrop, applyCropPosition, applyZoom } from './crop.js';
+import { hasAMapKey, searchAMap } from './amap.js';
 
 let viewDate = new Date();
 let bookEntries = new Map();
@@ -1204,7 +1205,9 @@ function openLocationModal() {
 
   const note = document.createElement('p');
   note.className = 'loc-note';
-  note.textContent = '地点搜索由 OpenStreetMap 提供，需要联网；国内小店收录可能不全，搜商场、地标或连锁店名更容易找到。';
+  note.textContent = hasAMapKey()
+    ? '地点搜索由高德提供（优先武汉），需要联网；搜店名、商场或地标都可以。'
+    : '地点搜索由 OpenStreetMap 提供，需要联网；国内小店收录可能不全，搜商场、地标或连锁店名更容易找到。';
 
   body.append(currentBox, searchRow, status, results, note);
 
@@ -1287,15 +1290,30 @@ function openLocationModal() {
         return res.json();
       };
 
-      let data = await fetchResults(true);
-      if (!data.length && chineseUI) {
-        // 武汉附近没找到时再查全国；等 1.1 秒，遵守 Nominatim 1 次/秒。
-        await new Promise((resolve) => setTimeout(resolve, 1100));
-        if (myController.signal.aborted) return;
-        data = await fetchResults(false);
+      let data = [];
+      if (hasAMapKey()) {
+        try {
+          const amap = await searchAMap(query);
+          if (myController.signal.aborted) return;
+          if (amap && amap.length) data = amap;
+        } catch (err) {
+          console.warn('高德搜索失败，改用 OpenStreetMap', err);
+        }
+      }
+
+      if (!data.length) {
+        data = await fetchResults(true);
+        if (!data.length && chineseUI) {
+          // 武汉附近没找到时再查全国；等 1.1 秒，遵守 Nominatim 1 次/秒。
+          await new Promise((resolve) => setTimeout(resolve, 1100));
+          if (myController.signal.aborted) return;
+          data = await fetchResults(false);
+        }
       }
       if (!data.length) {
-        status.textContent = '没有找到。试试只搜「K11」或「星巴克」，或者搜附近的商场/地标；OpenStreetMap 对国内小店收录不全。';
+        status.textContent = hasAMapKey()
+          ? '没有找到。试试只搜「K11」或「星巴克」，或者搜附近的商场/地标。'
+          : '没有找到。试试只搜「K11」或「星巴克」，或者搜附近的商场/地标；OpenStreetMap 对国内小店收录不全。';
         return;
       }
       status.textContent = '';
@@ -1308,9 +1326,10 @@ function openLocationModal() {
         nameEl.className = 'name';
         nameEl.textContent = item.name || String(item.display_name || '').split(',')[0] || '未命名地点';
 
+        const addrText = typeof item.address === 'string' ? item.address : '';
         const addrEl = document.createElement('span');
         addrEl.className = 'addr';
-        addrEl.textContent = item.display_name || '';
+        addrEl.textContent = addrText || item.display_name || '';
 
         btn.append(nameEl, addrEl);
         btn.addEventListener('click', async () => {
@@ -1319,7 +1338,7 @@ function openLocationModal() {
           if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
           currentEntry.place = {
             name: nameEl.textContent.slice(0, 80),
-            address: (item.display_name || '').slice(0, 200),
+            address: (addrText || item.display_name || '').slice(0, 200),
             lat,
             lon,
           };

@@ -58,7 +58,7 @@ function ensureMap() {
   tileLayer = L.tileLayer('https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}', {
     subdomains: '1234',
     maxZoom: 18,
-    attribution: '&copy; <a href="https://www.amap.com/" target="_blank" rel="noopener">高德地图</a> · 地点数据 &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>',
+    attribution: '&copy; <a href="https://www.amap.com/" target="_blank" rel="noopener">高德地图</a> · 地点数据 &copy; <a href="https://www.amap.com/" target="_blank" rel="noopener">高德</a> / <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>',
   }).addTo(map);
 
   layerGroup = L.layerGroup().addTo(map);
@@ -549,6 +549,19 @@ function transformLon(x, y) {
   ret += (20.0 * Math.sin(x * Math.PI) + 40.0 * Math.sin(x / 3.0 * Math.PI)) * 2.0 / 3.0;
   ret += (150.0 * Math.sin(x / 12.0 * Math.PI) + 300.0 * Math.sin(x / 30.0 * Math.PI)) * 2.0 / 3.0;
   return ret;
+}
+
+export function gcj02ToWgs84(lat, lon) {
+  if (outOfChina(lat, lon)) return [lat, lon];
+  // 迭代反解，误差在米级；高德 POI 是 GCJ-02，存库统一用 WGS-84。
+  let wLat = lat;
+  let wLon = lon;
+  for (let i = 0; i < 4; i++) {
+    const [gLat, gLon] = wgs84ToGcj02(wLat, wLon);
+    wLat -= gLat - lat;
+    wLon -= gLon - lon;
+  }
+  return [wLat, wLon];
 }
 
 function wgs84ToGcj02(lat, lon) {
