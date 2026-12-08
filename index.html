@@ -91,17 +91,23 @@
       <button class="star-hit" data-star="4" style="--x:826.5;--y:969.5" aria-label="4 星"><span class="star-veil"></span></button>
       <button class="star-hit" data-star="5" style="--x:963.5;--y:969.5" aria-label="5 星"><span class="star-veil"></span></button>
 
-      <input class="review-input" id="review-input" maxlength="40" autocomplete="off" aria-label="写一句评价">
+      <textarea class="review-input" id="review-input" maxlength="40" rows="1" autocomplete="off" aria-label="写一句评价"></textarea>
 
       <button class="rating-hit done-hit" id="rating-done" aria-label="完成评分，回到日记"></button>
       <button class="rating-hit memory-add-hit" id="memory-add" aria-label="添加 Memory 图片"></button>
       <button class="view-chip memory-view" id="memory-view" hidden>
         <img src="assets/icons/search.png" alt=""><span>查看图片 · <span id="memory-count">0</span></span>
       </button>
+      <button class="note-chip memory-note" id="memory-note" aria-label="写 Memory 文字">
+        <span id="memory-note-text">写文字</span>
+      </button>
 
       <button class="rating-hit watch-add-hit" id="watch-add" aria-label="添加 Today's Watching 图片"></button>
       <button class="view-chip watch-view" id="watch-view" hidden>
         <img src="assets/icons/search.png" alt=""><span>查看</span>
+      </button>
+      <button class="note-chip watch-note" id="watch-note" aria-label="写 Today's Watching 文字">
+        <span id="watch-note-text">写文字</span>
       </button>
 
       <button class="place-chip" id="place-chip" aria-label="标记吃饭地点">

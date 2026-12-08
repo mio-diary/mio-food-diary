@@ -508,6 +508,7 @@ function wireRating() {
   input.addEventListener('input', () => {
     if (!currentEntry) return;
     currentEntry.review = input.value.slice(0, 40);
+    fitReviewFont(input);
     scheduleSave();
   });
   input.addEventListener('keydown', (e) => {
@@ -527,6 +528,8 @@ function wireRating() {
   $('#watch-add').addEventListener('click', addWatching);
   $('#memory-view').addEventListener('click', () => openGallery('memory'));
   $('#watch-view').addEventListener('click', () => openGallery('watching'));
+  $('#memory-note').addEventListener('click', () => openNoteModal('memory'));
+  $('#watch-note').addEventListener('click', () => openNoteModal('watching'));
   $('#place-chip').addEventListener('click', openLocationModal);
 }
 
@@ -543,8 +546,10 @@ function populateRating() {
   if (!e) return;
 
   updateStars(e.rating || 0);
-  $('#review-input').value = e.review || '';
+  const reviewInput = $('#review-input');
+  reviewInput.value = e.review || '';
   renderRatingMedia();
+  requestAnimationFrame(() => fitReviewFont(reviewInput));
   updatePlaceChip();
   const t = $('#rating-toast');
   t.classList.remove('show');
@@ -764,6 +769,94 @@ function renderMediaChips() {
   if (memoryCount) memoryCount.textContent = String(memory.length);
   if (memoryView) memoryView.hidden = memory.length === 0;
   if (watchView) watchView.hidden = !(currentEntry && currentEntry.watching);
+
+  const memNote = (currentEntry && currentEntry.memoryNote) || '';
+  const watchNote = (currentEntry && currentEntry.watchingNote) || '';
+  const memNoteText = $('#memory-note-text');
+  const watchNoteText = $('#watch-note-text');
+  const memNoteBtn = $('#memory-note');
+  const watchNoteBtn = $('#watch-note');
+  if (memNoteText) memNoteText.textContent = memNote || '写文字';
+  if (watchNoteText) watchNoteText.textContent = watchNote || '写文字';
+  if (memNoteBtn) {
+    memNoteBtn.classList.toggle('has-text', !!memNote);
+    memNoteBtn.title = memNote || '点一下写 Memory 文字';
+  }
+  if (watchNoteBtn) {
+    watchNoteBtn.classList.toggle('has-text', !!watchNote);
+    watchNoteBtn.title = watchNote || '点一下写电子榨菜文字';
+  }
+}
+
+function fitReviewFont(el) {
+  if (!el) return;
+  el.style.fontSize = '42px';
+  let size = 42;
+  while (size > 26 && el.scrollHeight > el.clientHeight + 2) {
+    size -= 2;
+    el.style.fontSize = `${size}px`;
+  }
+}
+
+function openNoteModal(kind) {
+  if (!currentEntry) return;
+  const isMemory = kind === 'memory';
+  const key = isMemory ? 'memoryNote' : 'watchingNote';
+
+  const body = document.createElement('div');
+
+  const intro = document.createElement('p');
+  intro.className = 'loc-note';
+  intro.textContent = isMemory
+    ? '不用加图片，也可以给这顿饭写一句 Memory。'
+    : '不用加图片，也可以写一句这顿饭的电子榨菜。';
+
+  const ta = document.createElement('textarea');
+  ta.className = 'modal-input note-textarea';
+  ta.maxLength = 80;
+  ta.placeholder = isMemory ? '写一句关于这段回忆的话…' : '写一句关于这顿饭的电子榨菜…';
+  ta.value = currentEntry[key] || '';
+  ta.setAttribute('aria-label', isMemory ? 'Memory 文字' : "Today's Watching 文字");
+
+  const status = document.createElement('p');
+  status.className = 'loc-status';
+  status.textContent = '会自动保存';
+
+  const row = document.createElement('div');
+  row.className = 'btn-row';
+  const done = document.createElement('button');
+  done.className = 'btn pink';
+  done.type = 'button';
+  done.textContent = '完成';
+  row.appendChild(done);
+
+  body.append(intro, ta, status, row);
+
+  let timer = null;
+  const commit = () => {
+    if (!currentEntry) return;
+    currentEntry[key] = ta.value.slice(0, 80);
+    renderMediaChips();
+    clearTimeout(timer);
+    timer = setTimeout(() => { saveNow(); }, 350);
+    status.textContent = '已保存';
+  };
+
+  ta.addEventListener('input', commit);
+
+  const modal = openModal({
+    title: isMemory ? 'Memory 文字' : "Today's Watching 文字",
+    body,
+    onClose: () => {
+      clearTimeout(timer);
+      if (currentEntry) currentEntry[key] = ta.value.slice(0, 80);
+      saveNow();
+      renderMediaChips();
+    },
+  });
+
+  done.addEventListener('click', () => modal.close());
+  setTimeout(() => ta.focus(), 60);
 }
 
 function openGallery(kind) {
@@ -812,6 +905,7 @@ function openGallery(kind) {
     if (!currentEntry) return;
     if (isMemory) currentEntry.memoryNote = noteInput.value.slice(0, 80);
     else currentEntry.watchingNote = noteInput.value.slice(0, 80);
+    renderMediaChips();
     clearTimeout(noteTimer);
     noteTimer = setTimeout(() => { saveNow(); }, 350);
   });
