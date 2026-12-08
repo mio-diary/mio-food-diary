@@ -951,6 +951,41 @@ img {
   height: 142px;
 }
 
+.delete-meal {
+  position: absolute;
+  left: 420px;
+  top: 208px;
+  z-index: 5;
+  min-width: 200px;
+  height: 58px;
+  padding: 0 22px;
+  font-family: inherit;
+  font-size: 22px;
+  color: #a16669;
+  background: rgba(251, 238, 230, .88);
+  border: 2px dashed #c98d90;
+  border-radius: 999px;
+  box-shadow: 2px 2px 0 rgba(107, 75, 71, .12);
+}
+
+.delete-meal:hover { background: var(--cream-2); }
+.delete-meal:active {
+  transform: translate(2px, 2px);
+  box-shadow: 1px 1px 0 rgba(107, 75, 71, .12);
+}
+
+@media (max-width: 820px) and (orientation: portrait) {
+  /* 评分页在手机上整体缩小，删除按钮单独放大一点，方便点 */
+  .delete-meal {
+    left: 400px;
+    top: 165px;
+    min-width: 260px;
+    height: 108px;
+    padding: 0 22px;
+    font-size: 28px;
+  }
+}
+
 .memory-add-hit {
   left: 455px;
   top: 1338px;
@@ -2318,13 +2353,13 @@ img {
   .account-btn img { width: 20px; height: 20px; }
 
   .photo-del {
-    width: 58px;
-    height: 58px;
-    margin-left: -29px;
-    margin-top: -29px;
+    width: 72px;
+    height: 72px;
+    margin-left: -36px;
+    margin-top: -36px;
   }
 
-  .photo-del img { width: 22px; height: 22px; }
+  .photo-del img { width: 26px; height: 26px; }
 
   .sound-control {
     top: max(12px, env(safe-area-inset-top));

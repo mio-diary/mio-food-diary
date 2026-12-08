@@ -505,6 +505,12 @@ async function addPhotoToBook({ capture = false, preferredSlot = null } = {}) {
   }
 }
 
+async function deleteEntryEverywhere(entry) {
+  cancelSyncEntry(entry.id);
+  if (isLoggedIn()) await deleteEntryCloud(entry);
+  await deleteEntry(entry.id);
+}
+
 async function removeBookPhoto(slot) {
   if (bookBusy || deletingPhoto) return;
   const entry = bookEntries.get(slot);
@@ -518,18 +524,14 @@ async function removeBookPhoto(slot) {
 
   deletingPhoto = true;
   try {
-    cancelSyncEntry(entry.id);
-    if (isLoggedIn()) {
-      try {
-        await deleteEntryCloud(entry);
-      } catch (err) {
-        console.error(err);
-        toast($('#book-toast'), '网络不好，暂时删不掉云端照片，等会儿再试', 3600);
-        return;
-      }
+    try {
+      await deleteEntryEverywhere(entry);
+    } catch (err) {
+      console.error(err);
+      toast($('#book-toast'), '网络不好，暂时删不掉云端照片，等会儿再试', 3600);
+      return;
     }
 
-    await deleteEntry(entry.id);
     bookEntries.delete(slot);
     renderBook();
     toast($('#book-toast'), '删掉啦，重新选一张吧', 2200);
@@ -537,6 +539,41 @@ async function removeBookPhoto(slot) {
   } catch (err) {
     console.error(err);
     toast($('#book-toast'), '删除失败，稍后再试', 3000);
+  } finally {
+    deletingPhoto = false;
+  }
+}
+
+async function deleteCurrentMeal() {
+  if (!currentEntry || bookBusy || deletingPhoto) return;
+  const entry = currentEntry;
+  const slot = entry.slot;
+
+  const ok = await confirmModal(
+    '删除这顿饭和它的照片、评分吗？删掉后可以重新选一张。',
+    { okLabel: '删除', cancelLabel: '取消' }
+  );
+  if (!ok) return;
+
+  deletingPhoto = true;
+  try {
+    try {
+      await deleteEntryEverywhere(entry);
+    } catch (err) {
+      console.error(err);
+      toast($('#rating-toast'), '网络不好，暂时删不掉云端照片，等会儿再试', 3600);
+      return;
+    }
+
+    bookEntries.delete(slot);
+    currentEntry = null;
+    renderBook();
+    showScreen('book');
+    toast($('#book-toast'), '删掉啦，重新选一张吧', 2200);
+    await addPhotoToBook({ preferredSlot: slot, capture: false });
+  } catch (err) {
+    console.error(err);
+    toast($('#rating-toast'), '删除失败，稍后再试', 3000);
   } finally {
     deletingPhoto = false;
   }
@@ -576,6 +613,8 @@ function wireRating() {
     await saveNow();
     showScreen('book');
   });
+
+  $('#delete-meal').addEventListener('click', deleteCurrentMeal);
 
   $('#memory-add').addEventListener('click', addMemory);
   $('#watch-add').addEventListener('click', addWatching);
