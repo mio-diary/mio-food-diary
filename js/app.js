@@ -1204,7 +1204,7 @@ function openLocationModal() {
 
   const note = document.createElement('p');
   note.className = 'loc-note';
-  note.textContent = '地点搜索由 OpenStreetMap 提供，需要联网。';
+  note.textContent = '地点搜索由 OpenStreetMap 提供，需要联网；国内小店收录可能不全，搜商场、地标或连锁店名更容易找到。';
 
   body.append(currentBox, searchRow, status, results, note);
 
@@ -1251,21 +1251,51 @@ function openLocationModal() {
       return;
     }
     if (controller) controller.abort();
-    controller = new AbortController();
+    const myController = new AbortController();
+    controller = myController;
     status.textContent = '正在找…';
     results.innerHTML = '';
 
     try {
-      const url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&accept-language=zh-CN&q=' +
-        encodeURIComponent(query);
-      const res = await fetch(url, {
-        signal: controller.signal,
-        headers: { Accept: 'application/json' },
-      });
-      if (!res.ok) throw new Error('search failed');
-      const data = await res.json();
+      const chineseUI = (document.documentElement.lang || '').toLowerCase().startsWith('zh');
+
+      const makeUrl = (tight) => {
+        const params = new URLSearchParams({
+          format: 'jsonv2',
+          limit: '8',
+          'accept-language': 'zh-CN',
+          addressdetails: '1',
+          q: query,
+        });
+        if (chineseUI) {
+          // 中文界面默认限制中国；第一轮只搜武汉附近，避免「K11」搜到日本。
+          params.set('countrycodes', 'cn');
+          if (tight) {
+            params.set('viewbox', '113.6,31.0,114.7,30.2');
+            params.set('bounded', '1');
+          }
+        }
+        return 'https://nominatim.openstreetmap.org/search?' + params.toString();
+      };
+
+      const fetchResults = async (tight) => {
+        const res = await fetch(makeUrl(tight), {
+          signal: myController.signal,
+          headers: { Accept: 'application/json' },
+        });
+        if (!res.ok) throw new Error('search failed');
+        return res.json();
+      };
+
+      let data = await fetchResults(true);
+      if (!data.length && chineseUI) {
+        // 武汉附近没找到时再查全国；等 1.1 秒，遵守 Nominatim 1 次/秒。
+        await new Promise((resolve) => setTimeout(resolve, 1100));
+        if (myController.signal.aborted) return;
+        data = await fetchResults(false);
+      }
       if (!data.length) {
-        status.textContent = '没有找到，换个说法试试（比如“学校食堂”）';
+        status.textContent = '没有找到。试试只搜「K11」或「星巴克」，或者搜附近的商场/地标；OpenStreetMap 对国内小店收录不全。';
         return;
       }
       status.textContent = '';
@@ -1308,11 +1338,15 @@ function openLocationModal() {
     }
   };
 
-  searchBtn.addEventListener('click', () => doSearch(input.value));
+  const triggerSearch = () => {
+    clearTimeout(debounceTimer);
+    doSearch(input.value);
+  };
+  searchBtn.addEventListener('click', triggerSearch);
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
       e.preventDefault();
-      doSearch(input.value);
+      triggerSearch();
     }
   });
   input.addEventListener('input', () => {
